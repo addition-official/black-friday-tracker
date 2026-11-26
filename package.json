@@ -1,0 +1,8 @@
+{
+  "name": "black-friday-tracker",
+  "private": true,
+  "description": "Family Black Friday list. Static page + Netlify Functions.",
+  "dependencies": {
+    "@netlify/blobs": "^11.1.9"
+  }
+}

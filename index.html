@@ -487,6 +487,15 @@ textarea { height: 86px; resize: vertical; }
     width: 22px; height: 22px; border-radius: 50%; font-size: 12px; line-height: 1; padding: 0;
 }
 .inline-add { display: flex; gap: 6px; }
+.photo-btn {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    width: 100%; padding: 12px; border-radius: 10px; cursor: pointer;
+    border: 2px dashed var(--accent); color: var(--accent); background: var(--accent-soft);
+    font-weight: 700; font-size: 14.5px;
+}
+.photo-btn:hover { filter: brightness(1.1); }
+.gallery-item.uploading { display: flex; align-items: center; justify-content: center; border-radius: 10px; background: var(--surface-2); box-shadow: 0 0 0 1px var(--line); }
+.gallery-item.uploading .spinner { width: 24px; height: 24px; border-width: 3px; }
 .inline-add input { flex: 1; }
 .small-btn { border: none; border-radius: 10px; padding: 0 14px; font-size: 13px; font-weight: 700; background: var(--ink); color: var(--bg); }
 
@@ -648,8 +657,9 @@ body.touring { padding-bottom: 75vh; }
 
         <label class="field-label">pictures</label>
         <div id="fGallery" class="gallery"></div>
-        <div class="inline-add">
-            <input id="fImgUrl" placeholder="paste an image link...">
+        <label class="photo-btn"><input type="file" id="fPhoto" accept="image/*" multiple hidden>📷 add photo</label>
+        <div class="inline-add" style="margin-top:8px">
+            <input id="fImgUrl" placeholder="or paste an image link...">
             <button type="button" id="fAddImg" class="small-btn">add</button>
         </div>
 
@@ -847,8 +857,9 @@ async function api(method, body, url = API_URL) {
     let isRetry = false;
     while (true) {
         const headers = { "X-Tracker-Passcode": getPasscode() };
-        if (body !== undefined) headers["Content-Type"] = "application/json";
-        const res = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+        const raw = typeof Blob !== "undefined" && body instanceof Blob;   // photos are sent as-is
+        if (body !== undefined) headers["Content-Type"] = raw ? (body.type || "image/jpeg") : "application/json";
+        const res = await fetch(url, { method, headers, body: body === undefined ? undefined : raw ? body : JSON.stringify(body) });
         if (res.status !== 401) return res;
         setPasscode("");
         setPasscode(await askPasscode(isRetry));
@@ -988,7 +999,7 @@ function itemRow(it, ci, ii) {
     const nPics = (it.images || []).length;
     const img = nPics
         ? `<span class="thumb-wrap" title="${nPics > 1 ? `see all ${nPics} pictures` : "see picture"}" onclick="event.stopPropagation(); openLightbox(${ci}, ${ii})">
-               <img class="thumb" src="${esc(it.images[0])}" alt="">
+               <img class="thumb" ${imgAttrs(it.images[0])} alt="">
                ${nPics > 1 ? `<span class="pic-count">${nPics} 📷</span>` : ""}
            </span>`
         : "";
@@ -1072,6 +1083,7 @@ function render() {
     }
     if (list.length) firstPaint = false;
     initSorting();
+    loadPrivateImages();
 }
 
 /* --- STATUS MENU --- */
@@ -1168,6 +1180,7 @@ $("catDelete").onclick = async () => {
     const cat = cats()[editingCat];
     const n = cat.items.length;
     if (!confirm(`delete "${cat.name}"${n ? ` and its ${n} item${n > 1 ? "s" : ""}` : ""}?`)) return;
+    deletePhotos(cat.items.flatMap(it => it.images || []));
     cats().splice(editingCat, 1);
     $("catModal").style.display = "none";
     render();
@@ -1223,8 +1236,9 @@ document.querySelectorAll("#fStatus button").forEach(b => b.onclick = () => {
 
 function paintGallery() {
     $("fGallery").innerHTML = draft.images.map((url, i) =>
-        `<div class="gallery-item"><img src="${esc(url)}" alt="" onclick="openLightboxImages(draft.images, ${i})"><button type="button" class="del-img" title="remove" onclick="draft.images.splice(${i}, 1); paintGallery()">×</button></div>`
-    ).join("");
+        `<div class="gallery-item"><img ${imgAttrs(url)} alt="" onclick="openLightboxImages(draft.images, ${i})"><button type="button" class="del-img" title="remove" onclick="draft.images.splice(${i}, 1); paintGallery()">×</button></div>`
+    ).join("") + `<div class="gallery-item uploading"><div class="spinner"></div></div>`.repeat(draft._uploading || 0);
+    loadPrivateImages();
 }
 
 function addDraftImage() {
@@ -1238,8 +1252,13 @@ function addDraftImage() {
 $("fAddImg").onclick = addDraftImage;
 $("fImgUrl").onkeydown = (e) => { if (e.key === "Enter") addDraftImage(); };
 
-function closeItem() { $("itemModal").style.display = "none"; editing = null; draft = null; }
-$("fCancel").onclick = closeItem;
+function closeItem(saved = false) {
+    // photos uploaded in a panel that was cancelled are removed again
+    if (!saved && draftUploads.length) deletePhotos(draftUploads);
+    draftUploads = [];
+    $("itemModal").style.display = "none"; editing = null; draft = null;
+}
+$("fCancel").onclick = () => closeItem();
 function paintLinks() {
     if (!draft) return;
     const multi = draft.links.length > 1;
@@ -1276,6 +1295,8 @@ $("fAddPkg").onclick = () => {
 $("fSave").onclick = async () => {
     const name = $("fName").value.trim();
     if (!name) { $("fName").focus(); toast("give it a name first"); return; }
+    if (draft._uploading) { toast("one moment, a photo is still uploading"); return; }
+    delete draft._uploading;
     if ($("fImgUrl").value.trim()) addDraftImage();   // don't lose a pasted-but-not-added picture
     // store nothing when it ships to the person's home, so changing their home moves it too
     draft.shipTo = draftShip === homeOf(cats()[editing.ci]) ? "" : draftShip;
@@ -1294,10 +1315,14 @@ $("fSave").onclick = async () => {
         .map(p => { const prev = p.tracking && old.find(o => normNum(o.tracking) === normNum(p.tracking)); return prev?.trackInfo ? { ...p, trackInfo: prev.trackInfo } : p; });
     draft.links = draft.links.map(l => ({ url: String(l.url || "").trim(), label: String(l.label || "").trim() })).filter(l => l.url);
     const saved = draft;
+    // photos that were removed (or uploaded then removed) are deleted from storage
+    const oldImgs = ii === null ? [] : (cats()[ci].items[ii].images || []);
+    const gone = [...oldImgs, ...draftUploads].filter(u => !saved.images.includes(u));
     if (ii === null) cats()[ci].items.push(draft);
     else cats()[ci].items[ii] = draft;
     if (cats()[ci]._collapsed) cats()[ci]._collapsed = false;
-    closeItem();
+    closeItem(true);
+    deletePhotos(gone);
     render();
     await saveData();
     for (const p of saved.packages) if (isTrackable(saved, p) && !p.trackInfo) refreshTracking(saved, p, { force: true });
@@ -1306,18 +1331,20 @@ $("fSave").onclick = async () => {
 $("fDelete").onclick = async () => {
     const { ci, ii } = editing;
     if (!confirm(`delete "${cats()[ci].items[ii].name}"?`)) return;
+    const photos = [...(cats()[ci].items[ii].images || []), ...draftUploads];
     cats()[ci].items.splice(ii, 1);
-    closeItem();
+    closeItem(true);
+    deletePhotos(photos);
     render();
     await saveData();
 };
 
-/* --- LIVE TRACKING (Ship24, via /api/track) --- */
+/* --- LIVE TRACKING (17TRACK, via /api/track) --- */
 const TRACK_URL = "/api/track";
 const REFRESH_EVERY = 20 * 60 * 1000;     // re-check a package at most every 20 minutes
 const checking = new Set();               // packages currently being looked up
 const retrying = new Set();               // packages waiting to re-ask a slow first lookup
-let trackingOff = false;                  // set when the site has no Ship24 key yet
+let trackingOff = false;                  // set when the site has no 17TRACK key yet
 
 const normNum = (s) => String(s || "").replace(/\s+/g, "").toUpperCase();
 const isTrackNumber = (s) => !safeUrl(s) && /^[A-Z0-9-]{5,50}$/.test(normNum(s));
@@ -1530,6 +1557,92 @@ async function refreshAllTracking() {
 }
 setInterval(refreshAllTracking, REFRESH_EVERY);
 
+/* --- PHOTOS (uploaded photos are private: loaded with the passcode) --- */
+const PHOTO_URL = "/api/img";
+const isPrivateImg = (u) => /^\/api\/img\/[a-f0-9-]{36}$/.test(String(u || ""));
+const BLANK_IMG = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+const imgCache = new Map();     // "/api/img/<id>" -> local object URL (or a pending promise)
+let draftUploads = [];          // photos uploaded while the item panel is open
+
+// src for an <img>: normal links load directly, private photos are filled in by loadPrivateImages()
+function imgAttrs(url) {
+    if (!isPrivateImg(url)) return `src="${esc(url)}"`;
+    const c = imgCache.get(url);
+    return `src="${typeof c === "string" ? c : BLANK_IMG}" data-private="${esc(url)}"`;
+}
+
+function loadPrivateImages() {
+    document.querySelectorAll("img[data-private]").forEach(img => {
+        const u = img.dataset.private, c = imgCache.get(u);
+        if (typeof c === "string") { if (img.src !== c) img.src = c; return; }
+        if (c) return;   // already loading
+        const p = api("GET", undefined, u)
+            .then(r => r.ok ? r.blob() : null)
+            .then(b => {
+                if (!b) { imgCache.delete(u); return; }
+                const o = URL.createObjectURL(b);
+                imgCache.set(u, o);
+                document.querySelectorAll("img[data-private]").forEach(i => { if (i.dataset.private === u) i.src = o; });
+            })
+            .catch(() => imgCache.delete(u));
+        imgCache.set(u, p);
+    });
+}
+
+function deletePhotos(urls) {
+    for (const u of new Set(urls)) {
+        if (!isPrivateImg(u)) continue;
+        imgCache.delete(u);
+        api("DELETE", undefined, u).catch(() => {});
+    }
+}
+
+// Shrink to max 1280px JPEG (~200 KB) so uploads are quick on phones.
+async function shrinkPhoto(file, max = 1280) {
+    let pic;
+    try { pic = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+    catch {
+        pic = await new Promise((res, rej) => {
+            const i = new Image();
+            i.onload = () => res(i);
+            i.onerror = () => rej(new Error("couldn't read that photo"));
+            i.src = URL.createObjectURL(file);
+        });
+    }
+    const s = Math.min(1, max / Math.max(pic.width, pic.height));
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(pic.width * s));
+    c.height = Math.max(1, Math.round(pic.height * s));
+    c.getContext("2d").drawImage(pic, 0, 0, c.width, c.height);
+    return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error("couldn't shrink that photo")), "image/jpeg", 0.82));
+}
+
+async function uploadPhoto(file) {
+    const myDraft = draft;
+    if (!myDraft) return;
+    myDraft._uploading = (myDraft._uploading || 0) + 1;
+    paintGallery();
+    try {
+        const blob = await shrinkPhoto(file);
+        const res = await api("POST", blob, PHOTO_URL);
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok || !j.url) throw new Error(j.error || "upload failed");
+        imgCache.set(j.url, URL.createObjectURL(blob));   // show it right away
+        if (draft === myDraft) { myDraft.images.push(j.url); draftUploads.push(j.url); }
+        else deletePhotos([j.url]);                        // panel was closed meanwhile
+    } catch (e) {
+        toast("couldn't add that photo. " + (e.message || ""));
+    } finally {
+        myDraft._uploading--;
+        if (draft === myDraft) paintGallery();
+    }
+}
+$("fPhoto").onchange = async (e) => {
+    const files = [...e.target.files];
+    e.target.value = "";
+    for (const f of files) await uploadPhoto(f);
+};
+
 /* --- LIGHTBOX --- */
 function openLightbox(ci, ii) { openLightboxImages(cats()[ci].items[ii].images, 0); }
 function openLightboxImages(images, i) {
@@ -1541,7 +1654,9 @@ function paintLightbox() {
     const n = lb.images.length;
     if (!n) { $("lightbox").style.display = "none"; return; }
     lb.i = (lb.i + n) % n;
-    $("lightboxImg").src = lb.images[lb.i];
+    const u = lb.images[lb.i];
+    if (isPrivateImg(u)) { $("lightboxImg").dataset.private = u; $("lightboxImg").src = typeof imgCache.get(u) === "string" ? imgCache.get(u) : BLANK_IMG; loadPrivateImages(); }
+    else { delete $("lightboxImg").dataset.private; $("lightboxImg").src = u; }
     $("lbNav").style.display = n > 1 ? "flex" : "none";
     $("lbCount").textContent = `${lb.i + 1}/${n}`;
 }
