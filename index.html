@@ -485,6 +485,9 @@ textarea { height: 86px; resize: vertical; }
 #fStatus button { min-width: calc(50% - 3px); white-space: nowrap; }
 #fStatus button[data-st=later] .dot, .status-tag.later .dot { background: transparent; border: 1.5px solid currentColor; opacity: 1; }
 .pkg .pkg-order { margin-top: 8px; font-family: var(--mono); font-size: 13px; }
+.pkg-boxlabel { font-family: var(--mono); font-size: 11px; color: var(--muted); margin: 10px 0 -2px 2px; text-transform: uppercase; letter-spacing: 0.06em; }
+.pkg-trackrow .pkg-track { margin-top: 8px; }
+.add-box { background: none; border: none; color: var(--accent); font-weight: 700; font-size: 12.5px; padding: 8px 2px 0; cursor: pointer; }
 
 .gallery { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .gallery:empty { display: none; }
@@ -669,7 +672,7 @@ body.touring { padding-bottom: 75vh; }
         <div id="fGallery" class="gallery"></div>
         <label class="photo-btn"><input type="file" id="fPhoto" accept="image/*" multiple hidden>📷 add photo</label>
         <div class="inline-add" style="margin-top:8px">
-            <input id="fImgUrl" placeholder="or paste an image link...">
+            <input id="fImgUrl" placeholder="or paste a copied photo or image link here">
             <button type="button" id="fAddImg" class="small-btn">add</button>
         </div>
 
@@ -1336,9 +1339,11 @@ $("fSave").onclick = async () => {
     const old = ii === null ? [] : (cats()[ci].items[ii].packages || []);
     const seen = new Set();
     draft.packages = draft.packages
-        .map(p => ({ store: String(p.store || "").trim(), order: String(p.order || "").trim(), tracking: String(p.tracking || "").trim() }))
-        .map(p => { if (!p.order) delete p.order; return p; })
+        .map(p => ({ store: String(p.store || "").trim(), order: String(p.order || "").trim(), tracking: String(p.tracking || "").trim(), ...(p.box ? { box: true } : {}) }))
+        .filter(p => !p.box || p.tracking)   // an extra box with no tracking number is just an empty box
         .filter(p => p.store || p.order || p.tracking)
+        .map((p, i, arr) => { if (p.box && (!i || arr[i - 1].store !== p.store || arr[i - 1].order !== p.order)) delete p.box; return p; })
+        .map(p => { if (!p.order) delete p.order; return p; })
         .filter(p => !p.tracking || (!seen.has(normNum(p.tracking)) && seen.add(normNum(p.tracking))))
         .map(p => { const prev = p.tracking && old.find(o => normNum(o.tracking) === normNum(p.tracking)); return prev?.trackInfo ? { ...p, trackInfo: prev.trackInfo } : p; });
     draft.links = draft.links.map(l => ({ url: String(l.url || "").trim(), label: String(l.label || "").trim() })).filter(l => l.url);
@@ -1454,21 +1459,42 @@ function trackLines(it) {
 }
 
 /* panel: one box per package, each with its own status/timeline */
+// packages marked box:true are extra boxes of the order above (same store and order number)
+function pkgGroups() {
+    const groups = [];
+    draft.packages.forEach((p, i) => {
+        if (p.box && groups.length) groups[groups.length - 1].push(i); else groups.push([i]);
+    });
+    return groups;
+}
 function paintPackages() {
     if (!draft) return;
-    const multi = draft.packages.length > 1;
-    $("fPackages").innerHTML = draft.packages.map((p, i) => `
+    const groups = pkgGroups();
+    const multi = groups.length > 1;
+    $("fPackages").innerHTML = groups.map(g => {
+        const h = g[0], p = draft.packages[h];
+        const boxes = g.map((i, n) => `
+            ${g.length > 1 ? `<div class="pkg-boxlabel">box ${n + 1}</div>` : ""}
+            <div class="pkg-row pkg-trackrow">
+                <input class="pkg-track" data-pkg="${i}" value="${esc(draft.packages[i].tracking || "")}" placeholder="tracking number (add it when you get it)" autocomplete="off" spellcheck="false">
+                ${n > 0 ? `<button type="button" class="pkg-del" title="remove this tracking number" onclick="removePkg(${i})">×</button>` : ""}
+            </div>
+            <div class="pkg-tl" id="pkgTl-${i}"></div>`).join("");
+        return `
         <div class="pkg">
             <div class="pkg-row">
-                <input class="pkg-store" data-pkg="${i}" value="${esc(p.store || "")}" placeholder="store, e.g. target" autocomplete="off">
-                ${multi ? `<button type="button" class="pkg-del" title="remove this order" onclick="removePkg(${i})">×</button>` : ""}
+                <input class="pkg-store" data-pkg="${h}" value="${esc(p.store || "")}" placeholder="store, e.g. target" autocomplete="off">
+                ${multi ? `<button type="button" class="pkg-del" title="remove this order" onclick="removePkg(${h})">×</button>` : ""}
             </div>
-            <input class="pkg-order" data-pkg="${i}" value="${esc(p.order || "")}" placeholder="order number" autocomplete="off" spellcheck="false">
-            <input class="pkg-track" data-pkg="${i}" value="${esc(p.tracking || "")}" placeholder="tracking number (add it when you get it)" autocomplete="off" spellcheck="false">
-            <div class="pkg-tl" id="pkgTl-${i}"></div>
-        </div>`).join("");
-    document.querySelectorAll("#fPackages .pkg-store").forEach(inp => inp.oninput = () => { draft.packages[+inp.dataset.pkg].store = inp.value; });
-    document.querySelectorAll("#fPackages .pkg-order").forEach(inp => inp.oninput = () => { draft.packages[+inp.dataset.pkg].order = inp.value; });
+            <input class="pkg-order" data-pkg="${h}" value="${esc(p.order || "")}" placeholder="order number" autocomplete="off" spellcheck="false">
+            ${boxes}
+            <button type="button" class="add-box" onclick="addBox(${g[g.length - 1]})">+ another tracking number for this order</button>
+        </div>`;
+    }).join("");
+    // the store and order number are shared by every box of that order
+    const syncGroup = (h, key, v) => { const g = pkgGroups().find(g => g[0] === h) || [h]; g.forEach(i => draft.packages[i][key] = v); };
+    document.querySelectorAll("#fPackages .pkg-store").forEach(inp => inp.oninput = () => syncGroup(+inp.dataset.pkg, "store", inp.value));
+    document.querySelectorAll("#fPackages .pkg-order").forEach(inp => inp.oninput = () => syncGroup(+inp.dataset.pkg, "order", inp.value));
     document.querySelectorAll("#fPackages .pkg-track").forEach(inp => inp.oninput = () => {
         const p = draft.packages[+inp.dataset.pkg];
         const v = inp.value.trim();
@@ -1478,9 +1504,19 @@ function paintPackages() {
     draft.packages.forEach((_, i) => paintPkgTimeline(i));
 }
 
+function addBox(after) {
+    const p = draft.packages[after];
+    draft.packages.splice(after + 1, 0, { store: p.store || "", order: p.order || "", tracking: "", box: true });
+    paintPackages();
+    document.querySelector(`#fPackages .pkg-track[data-pkg="${after + 1}"]`)?.focus();
+}
+
 function removePkg(i) {
-    draft.packages.splice(i, 1);
+    // removing an order removes its extra boxes too
+    const g = draft.packages[i].box ? [i] : (pkgGroups().find(g => g[0] === i) || [i]);
+    draft.packages.splice(g[0], g.length);
     if (!draft.packages.length) draft.packages.push({ store: "", order: "", tracking: "" });
+    if (draft.packages[0].box) delete draft.packages[0].box;
     paintPackages();
 }
 
@@ -1678,6 +1714,14 @@ $("fPhoto").onchange = async (e) => {
     e.target.value = "";
     for (const f of files) await uploadPhoto(f);
 };
+// paste a copied photo or screenshot anywhere in the item panel (Ctrl+V / Cmd+V, or long-press > Paste)
+document.addEventListener("paste", async (e) => {
+    if ($("itemModal").style.display !== "flex" || !draft) return;
+    const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith("image/"));
+    if (!files.length) return;   // plain text pastes work like normal
+    e.preventDefault();
+    for (const f of files) await uploadPhoto(f);
+});
 
 /* --- LIGHTBOX --- */
 function openLightbox(ci, ii) { openLightboxImages(cats()[ci].items[ii].images, 0); }
