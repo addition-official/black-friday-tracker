@@ -332,6 +332,8 @@ a { color: inherit; }
 .price { font-family: var(--mono); font-weight: 700; font-size: 13px; color: var(--ink); }
 .st-arrived .item-name { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--arrived); }
 .st-arrived .thumb, .st-arrived .price, .st-arrived .item-note { opacity: 0.55; }
+.st-later .item-name { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--muted); }
+.st-later .item-main, .st-later .thumb-wrap { opacity: 0.6; }
 
 /* real link buttons */
 .chip-link {
@@ -365,6 +367,7 @@ a { color: inherit; }
 .status-tag.want { color: var(--want); background: var(--want-bg); }
 .status-tag.ordered { color: var(--ordered); background: var(--ordered-bg); }
 .status-tag.arrived { color: var(--arrived); background: var(--arrived-bg); }
+.status-tag.later { color: var(--muted); background: transparent; box-shadow: inset 0 0 0 1px var(--line), inset 0 0 0 1.5px rgba(133,119,107,0.35); }
 
 /* status menu */
 #statusMenu {
@@ -392,6 +395,7 @@ a { color: inherit; }
 .sm-opt.want .dot { background: var(--want); }
 .sm-opt.ordered .dot { background: var(--ordered); }
 .sm-opt.arrived .dot { background: var(--arrived); }
+.sm-opt.later .dot { background: transparent; border: 1.5px solid var(--muted); }
 .sm-name { font-weight: 700; font-size: 14px; }
 .sm-desc { font-size: 12px; color: var(--muted); }
 .sm-opt .check { margin-left: auto; color: var(--accent); font-weight: 800; }
@@ -476,6 +480,11 @@ textarea { height: 86px; resize: vertical; }
 .seg button.on.want { border-color: var(--want); color: var(--want); background: var(--want-bg); }
 .seg button.on.ordered { border-color: var(--ordered); color: var(--ordered); background: var(--ordered-bg); }
 .seg button.on.arrived { border-color: var(--arrived); color: var(--arrived); background: var(--arrived-bg); }
+.seg button.on.later { border-color: var(--muted); color: var(--ink); background: var(--surface-2); }
+#fStatus { flex-wrap: wrap; }
+#fStatus button { min-width: calc(50% - 3px); white-space: nowrap; }
+#fStatus button[data-st=later] .dot, .status-tag.later .dot { background: transparent; border: 1.5px solid currentColor; opacity: 1; }
+.pkg .pkg-order { margin-top: 8px; font-family: var(--mono); font-size: 13px; }
 
 .gallery { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .gallery:empty { display: none; }
@@ -562,6 +571,7 @@ body.touring { padding-bottom: 75vh; }
 .tour-text .pill.want { color: var(--want); background: var(--want-bg); }
 .tour-text .pill.ordered { color: var(--ordered); background: var(--ordered-bg); }
 .tour-text .pill.arrived { color: var(--arrived); background: var(--arrived-bg); }
+.tour-text .pill.later { color: var(--muted); }
 .tour-dots { display: flex; gap: 6px; margin: 18px 0 14px; }
 .tour-dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
 .tour-dots span.on { background: var(--accent); width: 22px; border-radius: 4px; }
@@ -670,14 +680,15 @@ body.touring { padding-bottom: 75vh; }
             <button type="button" data-st="want"><span class="dot"></span>want</button>
             <button type="button" data-st="ordered"><span class="dot"></span>ordered</button>
             <button type="button" data-st="arrived"><span class="dot"></span>arrived</button>
+            <button type="button" data-st="later"><span class="dot"></span>maybe later</button>
         </div>
 
-        <div id="fWantHint" class="field-help">when you buy it, tap <b>ordered</b> and add the store and tracking number.</div>
+        <div id="fWantHint" class="field-help">when you buy it, tap <b>ordered</b> and add the store and order number.</div>
         <div id="fOrders">
             <label class="field-label">where you ordered it</label>
             <div id="fPackages"></div>
             <button type="button" id="fAddPkg" class="add-pkg">+ add another order</button>
-            <div class="field-help">got it from more than one store? add each one. the tracking number can wait till the shipping email comes, then it tracks itself.</div>
+            <div class="field-help">got it from more than one store? add each one. the tracking number usually comes later in a shipping email. add it then and it tracks itself.</div>
         </div>
 
         <div class="modal-actions">
@@ -739,6 +750,7 @@ body.touring { padding-bottom: 75vh; }
     <button class="sm-opt want" data-st="want"><span class="dot"></span><span><div class="sm-name">want</div><div class="sm-desc">on my list, not bought yet</div></span></button>
     <button class="sm-opt ordered" data-st="ordered"><span class="dot"></span><span><div class="sm-name">ordered</div><div class="sm-desc">bought it, on the way</div></span></button>
     <button class="sm-opt arrived" data-st="arrived"><span class="dot"></span><span><div class="sm-name">arrived</div><div class="sm-desc">got it, all done</div></span></button>
+    <button class="sm-opt later" data-st="later"><span class="dot"></span><span><div class="sm-name">maybe later</div><div class="sm-desc">not getting it for now. it stays on the list</div></span></button>
 </div>
 
 <div id="tour" role="dialog" aria-modal="true" aria-label="how to use the list">
@@ -768,8 +780,12 @@ body.touring { padding-bottom: 75vh; }
 // --- CONFIG ---
 // No keys in the page. /api/bin is a Netlify Function that holds the jsonbin key.
 const API_URL = "/api/bin";
-const STATUSES = ["want", "ordered", "arrived"];
-const NEXT_LABEL = { want: "mark as ordered", ordered: "mark as arrived", arrived: "move back to want" };
+const STATUSES = ["want", "ordered", "arrived", "later"];
+const STATUS_LABEL = { want: "want", ordered: "ordered", arrived: "arrived", later: "maybe later" };
+const isBought = (st) => st === "ordered" || st === "arrived";
+// "maybe later" items go to the bottom of their person's list
+function sinkLater(cat, it) { const i = cat.items.indexOf(it); if (i > -1) { cat.items.splice(i, 1); cat.items.push(it); } }
+const NEXT_LABEL = { want: "mark as ordered", ordered: "mark as arrived", arrived: "move back to want", later: "move back to want" };
 
 let data = { lists: { black_friday: [], my_stuff: [] } };
 let filter = "all";
@@ -928,8 +944,8 @@ function migrate() {
             obj.packages = obj.tracking ? [{ tracking: String(obj.tracking), ...(obj.trackInfo ? { trackInfo: obj.trackInfo } : {}) }] : [];
         }
         obj.packages = obj.packages
-            .filter(p => p && (String(p.tracking || "").trim() || String(p.store || "").trim()))
-            .map(p => ({ ...p, store: String(p.store || "").trim(), tracking: String(p.tracking || "").trim() }));
+            .filter(p => p && (String(p.tracking || "").trim() || String(p.store || "").trim() || String(p.order || "").trim()))
+            .map(p => { const q = { ...p, store: String(p.store || "").trim(), tracking: String(p.tracking || "").trim() }; if (q.order !== undefined) q.order = String(q.order || "").trim(); return q; });
         // the store now lives on each order, so one item can be bought from several stores
         if (obj.store) {
             if (obj.packages.length) obj.packages.forEach(p => { if (!p.store) p.store = obj.store; });
@@ -972,7 +988,7 @@ async function saveData() {
 /* --- RENDER --- */
 function counts() {
     // status counts respect the place filter, place counts respect the status filter
-    const c = { all: 0, want: 0, ordered: 0, arrived: 0 }, p = { all: 0, houston: 0, california: 0 };
+    const c = { all: 0, want: 0, ordered: 0, arrived: 0, later: 0 }, p = { all: 0, houston: 0, california: 0 };
     cats().forEach(cat => cat.items.forEach(it => {
         if (matches(it, cat, "all", place)) { c.all++; c[it.status]++; }
         if (matches(it, cat, filter, "all")) { p.all++; p[shipOf(it, cat)]++; }
@@ -982,8 +998,8 @@ function counts() {
 
 function renderFilters() {
     const { c, p } = counts();
-    const labels = { all: "all", want: "want", ordered: "ordered", arrived: "arrived" };
-    $("filters").innerHTML = Object.keys(labels).map(k =>
+    const labels = { all: "all", want: "want", ordered: "ordered", arrived: "arrived", later: "maybe later" };
+    $("filters").innerHTML = Object.keys(labels).filter(k => k !== "later" || c.later || filter === "later").map(k =>
         `<button class="filter-btn ${filter === k ? "active" : ""}" onclick="setFilter('${k}')">${labels[k]}<span class="n">${c[k]}</span></button>`
     ).join("");
     const pl = { all: "everywhere", houston: "🏠 houston", california: "🌴 california" };
@@ -1006,7 +1022,13 @@ function itemRow(it, ci, ii) {
     const meta = [];
     if (it.price) meta.push(`<span class="price">${esc(fmtPrice(it.price))}</span>`);
     const pkAll = it.packages || [];
-    if (it.status !== "want" && pkAll.length === 1 && pkAll[0].store) meta.push(`<span class="meta-bit">from ${esc(pkAll[0].store)}</span>`);
+    if (isBought(it.status) && pkAll.length === 1 && (pkAll[0].store || pkAll[0].order)) {
+        const p0 = pkAll[0], bits = [];
+        if (p0.store) bits.push("from " + esc(p0.store));
+        if (!p0.tracking && p0.order) bits.push("order #" + esc(p0.order.replace(/^#/, "")));
+        if (!p0.tracking && it.status === "ordered") bits.push("no tracking number yet");
+        meta.push(`<span class="meta-bit">${bits.join(" · ")}</span>`);
+    }
     const cat = cats()[ci], ship = shipOf(it, cat);
     if (ship !== homeOf(cat)) meta.unshift(`<span class="ship-tag ${ship}" title="ships somewhere other than ${esc(cat.name)}'s home">→ ${PLACES[ship].emoji} ${PLACES[ship].label}</span>`);
     const pk = pkAll;
@@ -1016,11 +1038,11 @@ function itemRow(it, ci, ii) {
         const cl = lnk ? { name: "", url: lnk } : carrierLink(pk[0].tracking, pk[0].trackInfo?.courier);
         meta.push(`<a class="chip-link track" href="${esc(cl.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="open the carrier's tracking page">${cl.name ? "track on " + esc(cl.name) : "track package"} <span class="arr">↗</span></a>`);
     }
-    if (pk.length > 1 && it.status !== "want") {
+    if (pk.length > 1 && isBought(it.status)) {
         const done = pk.filter(p => p.trackInfo?.milestone === "delivered").length;
         meta.push(`<span class="pkg-count ${done === pk.length ? "all" : ""}">📦 ${done} of ${pk.length} delivered</span>`);
     }
-    if (it.status === "want") {
+    if (!isBought(it.status)) {
         const links = (it.links || []).filter(l => safeUrl(l.url));
         const SHOW = 4;
         links.slice(0, SHOW).forEach(l => meta.push(`<a class="chip-link view" href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="${esc(l.url)}">${esc(linkName(l))} <span class="arr">↗</span></a>`));
@@ -1028,7 +1050,7 @@ function itemRow(it, ci, ii) {
     }
 
     return `<div class="item st-${it.status}" onclick="openItem(${ci}, ${ii})">
-        <span class="drag-handle" onclick="event.stopPropagation()" title="drag to reorder">⋮⋮</span>
+        <span class="drag-handle" onclick="event.stopPropagation()" title="drag to move it">⋮⋮</span>
         ${img}
         <div class="item-main">
             <div class="item-name">${esc(it.name)}</div>
@@ -1036,7 +1058,7 @@ function itemRow(it, ci, ii) {
             ${it.notes && it.notes.trim() ? `<div class="item-note">${esc(it.notes.trim().replace(/\s+/g, " "))}</div>` : ""}
             ${trackLines(it)}
         </div>
-        <button class="status-tag ${it.status}" title="change status" onclick="event.stopPropagation(); openStatusMenu(this, ${ci}, ${ii})"><span class="dot"></span>${it.status}<span class="caret">▾</span></button>
+        <button class="status-tag ${it.status}" title="change status" onclick="event.stopPropagation(); openStatusMenu(this, ${ci}, ${ii})"><span class="dot"></span>${STATUS_LABEL[it.status]}<span class="caret">▾</span></button>
     </div>`;
 }
 
@@ -1057,9 +1079,10 @@ function render() {
         const visible = cat.items.map((it, ii) => ({ it, ii })).filter(x => matches(x.it, cat));
         if (filtered() && visible.length === 0) return "";
         shownAny = true;
-        const allArrived = cat.items.length > 0 && cat.items.every(it => it.status === "arrived");
-        const arrivedN = cat.items.filter(it => it.status === "arrived").length;
-        const countText = cat.items.length === 0 ? "" : `${arrivedN} of ${cat.items.length} here`;
+        const active = cat.items.filter(it => it.status !== "later");   // "maybe later" doesn't count
+        const allArrived = active.length > 0 && active.every(it => it.status === "arrived");
+        const arrivedN = active.filter(it => it.status === "arrived").length;
+        const countText = active.length === 0 ? "" : `${arrivedN} of ${active.length} here`;
         const collapsed = cat._collapsed && !filtered();
         return `<div class="category ${collapsed ? "collapsed" : ""} ${canDrag ? "" : "no-drag"} ${firstPaint ? "enter" : ""}" style="${firstPaint ? `animation-delay:${ci * 70}ms` : ""}" data-ci="${ci}">
             <div class="category-header" onclick="toggleCat(${ci})">
@@ -1129,6 +1152,7 @@ async function setStatus(ci, ii, st) {
     it.status = st;
     if (st === "ordered" && !(it.packages || []).length) toast("📦 tap the item to add where you ordered it");
     if (st === "arrived") toast("🎉 it is here");
+    if (st === "later") { sinkLater(cats()[ci], it); toast("moved to the bottom. you can change it back anytime"); }
     render();
     await saveData();
 }
@@ -1206,7 +1230,7 @@ function openItem(ci, ii) {
     $("fDelete").style.display = isNew ? "none" : "block";
     paintStatus();
     paintGallery();
-    if (!draft.packages.length) draft.packages.push({ store: "", tracking: "" });   // always show one order box
+    if (!draft.packages.length) draft.packages.push({ store: "", order: "", tracking: "" });   // always show one order box
     paintPackages();
     $("itemModal").style.display = "flex";
     $("itemModal").querySelector(".modal-box").scrollTop = 0;
@@ -1219,15 +1243,18 @@ function paintStatus() {
         b.className = st + (draft.status === st ? " on" : "");
     });
     // "where you ordered it" only makes sense once it's bought
-    const bought = draft.status !== "want";
+    const bought = isBought(draft.status);
     $("fOrders").style.display = bought ? "block" : "none";
     $("fWantHint").style.display = bought ? "none" : "block";
+    $("fWantHint").innerHTML = draft.status === "later"
+        ? "it stays on the list at the bottom. if you change your mind, tap <b>want</b>."
+        : "when you buy it, tap <b>ordered</b> and add the store and order number.";
 }
 document.querySelectorAll("#fStatus button").forEach(b => b.onclick = () => {
-    const wasWant = draft.status === "want";
+    const wasWant = !isBought(draft.status);
     draft.status = b.dataset.st;
     paintStatus();
-    if (wasWant && draft.status !== "want") {
+    if (wasWant && isBought(draft.status)) {
         // jump straight to the store box so you can type where you got it
         const first = document.querySelector("#fPackages .pkg-store");
         if (first && !first.value) { first.scrollIntoView({ block: "center", behavior: "smooth" }); first.focus({ preventScroll: true }); }
@@ -1286,7 +1313,7 @@ $("fAddLink").onclick = () => {
 
 $("fAddPkg").onclick = () => {
     if (!draft) return;
-    draft.packages.push({ store: "", tracking: "" });
+    draft.packages.push({ store: "", order: "", tracking: "" });
     paintPackages();
     const inputs = document.querySelectorAll("#fPackages .pkg-store");
     inputs[inputs.length - 1].focus();
@@ -1309,8 +1336,9 @@ $("fSave").onclick = async () => {
     const old = ii === null ? [] : (cats()[ci].items[ii].packages || []);
     const seen = new Set();
     draft.packages = draft.packages
-        .map(p => ({ store: String(p.store || "").trim(), tracking: String(p.tracking || "").trim() }))
-        .filter(p => p.store || p.tracking)
+        .map(p => ({ store: String(p.store || "").trim(), order: String(p.order || "").trim(), tracking: String(p.tracking || "").trim() }))
+        .map(p => { if (!p.order) delete p.order; return p; })
+        .filter(p => p.store || p.order || p.tracking)
         .filter(p => !p.tracking || (!seen.has(normNum(p.tracking)) && seen.add(normNum(p.tracking))))
         .map(p => { const prev = p.tracking && old.find(o => normNum(o.tracking) === normNum(p.tracking)); return prev?.trackInfo ? { ...p, trackInfo: prev.trackInfo } : p; });
     draft.links = draft.links.map(l => ({ url: String(l.url || "").trim(), label: String(l.label || "").trim() })).filter(l => l.url);
@@ -1318,8 +1346,14 @@ $("fSave").onclick = async () => {
     // photos that were removed (or uploaded then removed) are deleted from storage
     const oldImgs = ii === null ? [] : (cats()[ci].items[ii].images || []);
     const gone = [...oldImgs, ...draftUploads].filter(u => !saved.images.includes(u));
-    if (ii === null) cats()[ci].items.push(draft);
+    const wasLater = ii !== null && cats()[ci].items[ii].status === "later";
+    if (ii === null) {
+        // new items go above any "maybe later" ones
+        const its = cats()[ci].items, firstLater = its.findIndex(x => x.status === "later");
+        if (firstLater > -1 && draft.status !== "later") its.splice(firstLater, 0, draft); else its.push(draft);
+    }
     else cats()[ci].items[ii] = draft;
+    if (draft.status === "later" && !wasLater) sinkLater(cats()[ci], draft);
     if (cats()[ci]._collapsed) cats()[ci]._collapsed = false;
     closeItem(true);
     deletePhotos(gone);
@@ -1351,7 +1385,7 @@ const isTrackNumber = (s) => !safeUrl(s) && /^[A-Z0-9-]{5,50}$/.test(normNum(s))
 // Amazon's own deliveries (TBA...) and USPS can't be live-tracked by 17TRACK, and it would still
 // charge a credit for each, so those packages just keep their carrier button.
 const noLiveTracking = (s) => { const n = normNum(s); return /^TB[ACM]/.test(n) || /^9[2-5]\d{18,24}$/.test(n) || /^[A-Z]{2}\d{9}US$/.test(n); };
-const isTrackable = (it, p) => it && p && it.status !== "want" && isTrackNumber(p.tracking) && !noLiveTracking(p.tracking);
+const isTrackable = (it, p) => it && p && isBought(it.status) && isTrackNumber(p.tracking) && !noLiveTracking(p.tracking);
 // Direct link to the carrier's own tracking page, so there's always a way to check
 // even if Ship24 is slow or not set up. Uses Ship24's courier when known, else the number's shape.
 function carrierLink(raw, courier = "") {
@@ -1397,7 +1431,7 @@ function pkgSummary(p, it) {
 }
 
 function trackLines(it) {
-    if (it.status === "want") return "";
+    if (!isBought(it.status)) return "";
     const pk = it.packages || [];
     const multi = pk.length > 1;
     // name each line by its store; if one store sent several boxes, number them
@@ -1410,7 +1444,7 @@ function trackLines(it) {
         const lnk = safeUrl(p.tracking);
         const cl = lnk ? { name: "link", url: lnk } : carrierLink(p.tracking, p.trackInfo?.courier);
         const mini = multi && p.tracking ? `<a class="mini-track" href="${esc(cl.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="open this order on the carrier's site">${esc(cl.name || "track")} ↗</a>` : "";
-        if (!p.tracking) return multi ? `<div class="track-line m-pending">${tag}<span class="tsub">no tracking yet</span></div>` : "";
+        if (!p.tracking) return multi ? `<div class="track-line m-pending">${tag}<span class="tsub">${p.order ? "order #" + esc(p.order.replace(/^#/, "")) + " · " : ""}no tracking yet</span></div>` : "";
         if (lnk) return multi ? `<div class="track-line m-pending">${tag}<span class="tsub">tracking link</span>${mini}</div>` : "";
         if (noLiveTracking(p.tracking)) return multi ? `<div class="track-line m-pending">${tag}<span class="tsub">updates on ${esc(cl.name)}'s site</span>${mini}</div>` : "";
         const s = isTrackNumber(p.tracking) ? pkgSummary(p, it) : null;
@@ -1429,10 +1463,12 @@ function paintPackages() {
                 <input class="pkg-store" data-pkg="${i}" value="${esc(p.store || "")}" placeholder="store, e.g. target" autocomplete="off">
                 ${multi ? `<button type="button" class="pkg-del" title="remove this order" onclick="removePkg(${i})">×</button>` : ""}
             </div>
+            <input class="pkg-order" data-pkg="${i}" value="${esc(p.order || "")}" placeholder="order number" autocomplete="off" spellcheck="false">
             <input class="pkg-track" data-pkg="${i}" value="${esc(p.tracking || "")}" placeholder="tracking number (add it when you get it)" autocomplete="off" spellcheck="false">
             <div class="pkg-tl" id="pkgTl-${i}"></div>
         </div>`).join("");
     document.querySelectorAll("#fPackages .pkg-store").forEach(inp => inp.oninput = () => { draft.packages[+inp.dataset.pkg].store = inp.value; });
+    document.querySelectorAll("#fPackages .pkg-order").forEach(inp => inp.oninput = () => { draft.packages[+inp.dataset.pkg].order = inp.value; });
     document.querySelectorAll("#fPackages .pkg-track").forEach(inp => inp.oninput = () => {
         const p = draft.packages[+inp.dataset.pkg];
         const v = inp.value.trim();
@@ -1444,7 +1480,7 @@ function paintPackages() {
 
 function removePkg(i) {
     draft.packages.splice(i, 1);
-    if (!draft.packages.length) draft.packages.push({ store: "", tracking: "" });
+    if (!draft.packages.length) draft.packages.push({ store: "", order: "", tracking: "" });
     paintPackages();
 }
 
@@ -1533,8 +1569,8 @@ async function refreshTracking(it, p, { force = false, attempt = 0 } = {}) {
     const done = pk.filter(o => o.trackInfo?.milestone === "delivered").length;
     let note = "";
     if (res.milestone === "delivered" && !wasDelivered) {
-        if (done === pk.length && it.status !== "arrived") { it.status = "arrived"; note = `📦 ${it.name} was delivered!`; }
-        else if (done < pk.length) note = `📦 ${p.store ? p.store + " order" : "1 order"} for ${it.name} delivered (${done} of ${pk.length})`;
+        if (done === pk.length && it.status === "ordered") { it.status = "arrived"; note = `📦 ${it.name} was delivered!`; }
+        else if (done < pk.length && it.status === "ordered") note = `📦 ${p.store ? p.store + " order" : "1 order"} for ${it.name} delivered (${done} of ${pk.length})`;
     }
     // keep an open panel in sync
     if (draft && editing && editing.ii !== null && cats()[editing.ci]?.items[editing.ii] === it) {
@@ -1685,18 +1721,28 @@ function initSorting() {
         }
     }));
 
+    // items can be dragged within a person's list or over to someone else's
     cats().forEach((cat, ci) => {
         const el = $(`items-${ci}`);
-        if (!el || !cat.items.length) return;
+        if (!el) return;
         sortables.push(new Sortable(el, {
+            group: "items",
             handle: ".drag-handle",
             draggable: ".item",
             animation: 150,
             ghostClass: "sortable-ghost",
+            emptyInsertThreshold: 30,
             onEnd: async (e) => {
-                if (e.oldIndex === e.newIndex) return;
-                const moved = cat.items.splice(e.oldIndex, 1)[0];
-                cat.items.splice(e.newIndex, 0, moved);
+                const fromCat = cats()[+e.from.closest(".category").dataset.ci];
+                const toCat = cats()[+e.to.closest(".category").dataset.ci];
+                const oldI = e.oldDraggableIndex, newI = e.newDraggableIndex;
+                if (fromCat === toCat && oldI === newI) return;
+                const moved = fromCat.items.splice(oldI, 1)[0];
+                if (!moved) { render(); return; }
+                // keep where it ships, even if the new person lives somewhere else
+                if (fromCat !== toCat) { const ship = shipOf(moved, fromCat); moved.shipTo = ship === homeOf(toCat) ? "" : ship; }
+                toCat.items.splice(newI, 0, moved);
+                if (fromCat !== toCat) toast(`moved to ${toCat.name}`);
                 render();
                 await saveData();
             }
@@ -1768,7 +1814,7 @@ const TOUR = [
     { el: ".category-header", title: "everyone has their own list", text: "Each person has their own list, with their name at the top.<br><br>🏠 means their things will be delivered to <b>Houston</b>.<br>🌴 means their things will be delivered to <b>California</b>." },
     { el: ".add-item-btn", title: "adding something", text: "To add something a person wants, tap <b>+ add item</b> next to their name.<br><br>Type what it is, then tap <b>save</b>. That is all." },
     { el: ".item", title: "each line is one thing", text: "Each line is one thing on the list.<br><br><b>Tap it</b> to see the notes, pictures and links. You can change anything there." },
-    { el: ".status-tag", title: "has it been bought?", text: "This tag shows if it has been bought:<br><span class='pill want'>● want</span> not bought yet<br><span class='pill ordered'>● ordered</span> bought, on the way<br><span class='pill arrived'>● arrived</span> it is here<br><br><b>Tap the tag</b> to change it." },
+    { el: ".status-tag", title: "has it been bought?", text: "This tag shows if it has been bought:<br><span class='pill want'>● want</span> not bought yet<br><span class='pill ordered'>● ordered</span> bought, on the way<br><span class='pill arrived'>● arrived</span> it is here<br><span class='pill later'>○ maybe later</span> not getting it for now<br><br><b>Tap the tag</b> to change it." },
     { el: ".item.st-ordered", title: "where is the package?", text: "After something is bought, you can see where the package is.<br><br>When it is delivered, the tag changes to <b>arrived</b> by itself." },
     { el: "#filters", title: "see only some things", text: "Tap these buttons to see only some things.<br><br>For example, tap <b>ordered</b> to see only the things that are on the way. Tap <b>all</b> to see everything again." },
     { el: "#places", title: "houston or california", text: "Tap <b>🌴 california</b> to see only the things going to the California house.<br><br>Tap <b>🏠 houston</b> to see only the things going to the Houston house.<br><br><b>everywhere</b> shows both." },
