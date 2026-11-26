@@ -249,7 +249,10 @@ a { color: inherit; }
     transition: background 0.12s;
 }
 .item:hover { background: var(--surface-2); }
-.drag-handle { cursor: grab; color: var(--muted); opacity: 0.35; font-size: 13px; padding: 4px 2px; letter-spacing: -2px; }
+.drag-handle { cursor: grab; color: var(--muted); opacity: 0.55; font-size: 16px; letter-spacing: -2px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; touch-action: none; user-select: none; -webkit-user-select: none; }
+/* a big grab area: the whole left strip of the row, top to bottom */
+.item > .drag-handle { align-self: stretch; width: 36px; margin: -12px -6px -12px -8px; }
+.cat-handle { width: 36px; min-height: 40px; margin: -6px -6px -6px -8px; }
 .drag-handle:hover { opacity: 1; }
 .no-drag .drag-handle { visibility: hidden; }
 .thumb {
@@ -1066,6 +1069,8 @@ function itemRow(it, ci, ii) {
 }
 
 function render() {
+    if (dragging && document.querySelector(".sortable-chosen")) { renderPending = true; return; }
+    dragging = false; renderPending = false;
     renderFilters();
     const board = $("board");
     const list = cats();
@@ -1745,6 +1750,43 @@ $("lbNext").onclick = () => { lb.i++; paintLightbox(); };
 $("closeLightbox").onclick = () => $("lightbox").style.display = "none";
 $("lightbox").onclick = (e) => { if (e.target.id === "lightbox") $("lightbox").style.display = "none"; };
 
+/* --- SCROLL WHILE DRAGGING: hold an item near the top or bottom of the screen and the page scrolls --- */
+const EDGE = 120;            // how close to the edge (in pixels) before it starts scrolling
+let edgeY = null, edgeStartY = null, edgeArmed = false, edgeRAF = 0;
+function edgeTrack(e) {
+    const t = e.touches ? e.touches[0] : e;
+    if (!t || typeof t.clientY !== "number" || !(t.clientY || t.clientX)) return;
+    edgeY = t.clientY;
+    if (edgeStartY === null) edgeStartY = edgeY;
+    // don't jump just because you grabbed something near the edge; wait till it's been moved a bit
+    if (Math.abs(edgeY - edgeStartY) > 40) edgeArmed = true;
+}
+function edgeLoop() {
+    if (edgeY !== null && edgeArmed) {
+        const h = window.innerHeight;
+        let v = 0;
+        if (edgeY < EDGE) v = -(EDGE - edgeY);
+        else if (edgeY > h - EDGE) v = edgeY - (h - EDGE);
+        if (v) window.scrollBy(0, Math.round(Math.sign(v) * Math.min(28, 3 + Math.abs(v) / 4)));
+    }
+    edgeRAF = requestAnimationFrame(edgeLoop);
+}
+const EDGE_EVENTS = ["dragover", "mousemove", "touchmove", "pointermove"];
+// while something is being dragged, redraws (like a tracking update) wait so the drag isn't cancelled
+let dragging = false, renderPending = false;
+function edgeScrollStart() {
+    dragging = true;
+    edgeY = null; edgeStartY = null; edgeArmed = false;
+    EDGE_EVENTS.forEach(ev => document.addEventListener(ev, edgeTrack, { passive: true, capture: true }));
+    cancelAnimationFrame(edgeRAF); edgeRAF = requestAnimationFrame(edgeLoop);
+}
+function edgeScrollStop() {
+    dragging = false;
+    setTimeout(() => { if (renderPending) render(); }, 0);
+    EDGE_EVENTS.forEach(ev => document.removeEventListener(ev, edgeTrack, { capture: true }));
+    cancelAnimationFrame(edgeRAF); edgeY = null;
+}
+
 /* --- DRAG TO SORT (only in "all", so positions are never ambiguous) --- */
 function initSorting() {
     sortables.forEach(s => s.destroy());
@@ -1756,6 +1798,7 @@ function initSorting() {
         draggable: ".category",
         animation: 150,
         ghostClass: "sortable-ghost",
+        scroll: false, onStart: edgeScrollStart, onUnchoose: edgeScrollStop,   // our own edge scrolling, see below
         onEnd: async (e) => {
             if (e.oldIndex === e.newIndex) return;
             const moved = cats().splice(e.oldIndex, 1)[0];
@@ -1775,6 +1818,7 @@ function initSorting() {
             draggable: ".item",
             animation: 150,
             ghostClass: "sortable-ghost",
+            scroll: false, onStart: edgeScrollStart, onUnchoose: edgeScrollStop,   // our own edge scrolling, see below
             emptyInsertThreshold: 30,
             onEnd: async (e) => {
                 const fromCat = cats()[+e.from.closest(".category").dataset.ci];
