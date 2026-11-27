@@ -193,6 +193,27 @@ a { color: inherit; }
 .home-chip.california { background: var(--cali-bg); color: var(--cali); }
 .ship-tag { font-weight: 700; font-size: 12px; padding: 2px 7px; border-radius: 6px; background: var(--surface-2); color: var(--muted); }
 .ship-tag.california { background: var(--cali-bg); color: var(--cali); }
+#pickBtn { display: block; margin: 12px auto -6px; }
+body.picking #pickBtn, body.picking #hint { display: none; }
+.pick-box { flex-shrink: 0; width: 26px; height: 26px; border-radius: 8px; border: 2px solid var(--muted); display: none; align-items: center; justify-content: center; font-size: 15px; font-weight: 800; color: #fff; margin-left: 4px; }
+body.picking .pick-box { display: flex; }
+body.picking .item > .drag-handle, body.picking .cat-handle, body.picking .add-item-btn, body.picking .more-btn { display: none; }
+body.picking .item * { pointer-events: none; }
+body.picking .item { padding-left: 14px; }
+.item.picked { background: var(--accent-soft); }
+.item.picked .pick-box { background: var(--accent); border-color: var(--accent); }
+.pick-all { display: none; font-size: 12px; font-weight: 700; background: none; border: 1.5px solid var(--line); color: var(--ink); border-radius: 9px; padding: 6px 10px; margin-left: auto; }
+body.picking .pick-all { display: inline-block; }
+body.picking { padding-bottom: 150px; }
+#pickBar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 90; display: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; width: min(680px, calc(100% - 20px)); background: var(--surface); border: 1.5px solid var(--line); box-shadow: 0 12px 40px rgba(0,0,0,0.35); border-radius: 18px; padding: 12px 14px; }
+body.picking #pickBar { display: flex; }
+body.picking #toast { bottom: 100px; }
+@media (max-width: 600px) { body.picking #toast { bottom: 190px; } }
+#pickCount { font-weight: 800; font-family: var(--display); font-size: 17px; margin-right: auto; white-space: nowrap; }
+#pickBar button { font-size: 13.5px; font-weight: 700; border-radius: 11px; padding: 10px 12px; border: 1.5px solid var(--line); background: transparent; color: var(--ink); white-space: nowrap; }
+#pickBar button.main { background: var(--accent); border-color: var(--accent); color: #fff; }
+#pickBar button:disabled { opacity: 0.4; }
+@media (max-width: 600px) { #pickCount { width: 100%; text-align: center; margin: 0 0 2px; } #pickBar button { flex: 1 1 auto; padding: 10px 8px; } }
 #hint { font-size: 12.5px; color: var(--muted); text-align: center; margin: 12px 0 20px; }
 
 /* ============ CATEGORIES ============ */
@@ -643,6 +664,7 @@ body.touring { padding-bottom: 75vh; }
 
     <div id="filters"></div>
     <div id="places"></div>
+    <button id="pickBtn" class="icon-btn" title="pick several items and change them all at once">☑ pick several items</button>
     <div id="hint">tap an item to open it • tap its status to change it</div>
 
     <div id="board"><div id="loading"><div class="spinner"></div>loading your list…</div></div>
@@ -720,6 +742,34 @@ body.touring { padding-bottom: 75vh; }
         <div class="modal-actions">
             <button type="button" id="catDelete" class="btn-danger">delete</button>
             <button type="button" id="catSave" class="btn-primary">save</button>
+        </div>
+    </div>
+</div>
+
+<!-- PICK SEVERAL: bar at the bottom -->
+<div id="pickBar">
+    <span id="pickCount">tap items to pick them</span>
+    <button type="button" class="main" data-bulk="ordered">ordered…</button>
+    <button type="button" data-bulk="arrived">arrived</button>
+    <button type="button" data-bulk="later">maybe later</button>
+    <button type="button" data-bulk="want">want</button>
+    <button type="button" id="pickDone">done</button>
+</div>
+
+<!-- PICK SEVERAL: one order for all of them -->
+<div id="bulkModal" class="modal-overlay">
+    <div class="modal-box">
+        <h3 id="bulkTitle">mark as ordered</h3>
+        <div class="field-help" style="margin-top:2px">fill this in once and it goes on every item you picked. you can still change any of them later.</div>
+        <label class="field-label">store</label>
+        <input id="bStore" placeholder="store, e.g. target" autocomplete="off">
+        <label class="field-label">order number</label>
+        <input id="bOrder" placeholder="order number" autocomplete="off" spellcheck="false">
+        <label class="field-label">tracking number <span style="font-weight:500;text-transform:none;letter-spacing:0">(if you have it)</span></label>
+        <input id="bTrack" placeholder="add it later if you don't have it yet" autocomplete="off" spellcheck="false">
+        <div class="modal-actions">
+            <button type="button" id="bCancel" class="btn-plain">cancel</button>
+            <button type="button" id="bSave" class="btn-primary">mark as ordered</button>
         </div>
     </div>
 </div>
@@ -1055,7 +1105,8 @@ function itemRow(it, ci, ii) {
         if (links.length > SHOW) meta.push(`<span class="chip-link view more" title="tap the item to see all links">+${links.length - SHOW} more</span>`);
     }
 
-    return `<div class="item st-${it.status}" onclick="openItem(${ci}, ${ii})">
+    return `<div class="item st-${it.status} ${picked.has(it) ? "picked" : ""}" onclick="${picking ? `togglePick(${ci}, ${ii})` : `openItem(${ci}, ${ii})`}">
+        <span class="pick-box">${picked.has(it) ? "✓" : ""}</span>
         <span class="drag-handle" onclick="event.stopPropagation()" title="drag to move it">⋮⋮</span>
         ${img}
         <div class="item-main">
@@ -1091,9 +1142,9 @@ function render() {
         const allArrived = active.length > 0 && active.every(it => it.status === "arrived");
         const arrivedN = active.filter(it => it.status === "arrived").length;
         const countText = active.length === 0 ? "" : `${arrivedN} of ${active.length} here`;
-        const collapsed = cat._collapsed && !filtered();
+        const collapsed = cat._collapsed && !filtered() && !picking;
         return `<div class="category ${collapsed ? "collapsed" : ""} ${canDrag ? "" : "no-drag"} ${firstPaint ? "enter" : ""}" style="${firstPaint ? `animation-delay:${ci * 70}ms` : ""}" data-ci="${ci}">
-            <div class="category-header" onclick="toggleCat(${ci})">
+            <div class="category-header" onclick="${picking ? "" : `toggleCat(${ci})`}">
                 <span class="drag-handle cat-handle" onclick="event.stopPropagation()" title="drag to reorder">⋮⋮</span>
                 <span class="cat-arrow">▼</span>
                 <span class="cat-name ${allArrived ? "done" : ""}">${esc(cat.name)}</span>
@@ -1101,6 +1152,7 @@ function render() {
                 <span class="cat-count">${countText}</span>
                 <button class="add-item-btn" onclick="event.stopPropagation(); openItem(${ci}, null)">+ add<span class="hide-sm"> item</span></button>
                 <button class="more-btn" title="rename, change address, or delete" onclick="event.stopPropagation(); openCat(${ci})">edit</button>
+                ${visible.length ? `<button class="pick-all" onclick="event.stopPropagation(); pickAll(${ci})">${visible.every(x => picked.has(x.it)) ? "unpick all" : "pick all"}</button>` : ""}
             </div>
             <div class="items" id="items-${ci}">
                 ${visible.length ? visible.map(x => itemRow(x.it, ci, x.ii)).join("") : `<div class="empty-cat">nothing here yet, tap + add</div>`}
@@ -1164,6 +1216,84 @@ async function setStatus(ci, ii, st) {
     render();
     await saveData();
 }
+
+/* --- PICK SEVERAL ITEMS AND CHANGE THEM ALL AT ONCE --- */
+let picking = false;
+const picked = new Set();   // the item objects themselves, so moving things around doesn't mix them up
+function startPicking() {
+    picking = true; picked.clear();
+    document.body.classList.add("picking");
+    closeStatusMenu?.();
+    render(); paintPickBar();
+}
+function stopPicking() {
+    picking = false; picked.clear();
+    document.body.classList.remove("picking");
+    $("bulkModal").style.display = "none";
+    render();
+}
+function togglePick(ci, ii) {
+    const it = cats()[ci].items[ii];
+    if (picked.has(it)) picked.delete(it); else picked.add(it);
+    render(); paintPickBar();
+}
+function pickAll(ci) {
+    const cat = cats()[ci];
+    const vis = cat.items.filter(it => matches(it, cat));
+    const all = vis.every(it => picked.has(it));
+    vis.forEach(it => all ? picked.delete(it) : picked.add(it));
+    render(); paintPickBar();
+}
+function paintPickBar() {
+    const n = picked.size;
+    $("pickCount").textContent = n ? `${n} item${n > 1 ? "s" : ""} picked` : "tap items to pick them";
+    document.querySelectorAll("#pickBar [data-bulk]").forEach(b => b.disabled = !n);
+}
+$("pickBtn").onclick = startPicking;
+$("pickDone").onclick = stopPicking;
+document.querySelectorAll("#pickBar [data-bulk]").forEach(b => b.onclick = async () => {
+    if (!picked.size) return;
+    const st = b.dataset.bulk;
+    if (st === "ordered") {
+        const n = picked.size;
+        $("bulkTitle").textContent = `mark ${n} item${n > 1 ? "s" : ""} as ordered`;
+        $("bStore").value = $("bOrder").value = $("bTrack").value = "";
+        $("bulkModal").style.display = "flex";
+        $("bStore").focus();
+        return;
+    }
+    const n = picked.size;
+    cats().forEach(cat => cat.items.filter(it => picked.has(it)).forEach(it => {
+        it.status = st;
+        if (st === "later") sinkLater(cat, it);
+    }));
+    toast(`${n} item${n > 1 ? "s" : ""} changed to "${STATUS_LABEL[st]}"`);
+    stopPicking();
+    await saveData();
+});
+$("bCancel").onclick = () => { $("bulkModal").style.display = "none"; };
+$("bulkModal").onclick = (e) => { if (e.target.id === "bulkModal") $("bulkModal").style.display = "none"; };
+["bStore", "bOrder", "bTrack"].forEach(id => $(id).onkeydown = (e) => { if (e.key === "Enter") $("bSave").click(); });
+$("bSave").onclick = async () => {
+    const store = $("bStore").value.trim(), order = $("bOrder").value.trim(), tracking = $("bTrack").value.trim();
+    const items = [];
+    cats().forEach(cat => cat.items.forEach(it => { if (picked.has(it)) items.push(it); }));
+    for (const it of items) {
+        if (it.status !== "arrived") it.status = "ordered";
+        if (store || order || tracking) {
+            // drop empty order boxes, then add this order unless the item already has it
+            it.packages = (it.packages || []).filter(p => p.store || p.order || p.tracking);
+            const same = it.packages.find(p => (p.store || "") === store && (p.order || "") === order && (!tracking || !p.tracking || normNum(p.tracking) === normNum(tracking)));
+            if (same) { if (tracking && !same.tracking) same.tracking = tracking; }
+            else { const p = { store, tracking }; if (order) p.order = order; it.packages.push(p); }
+        }
+    }
+    toast(`📦 ${items.length} item${items.length > 1 ? "s" : ""} marked as ordered`);
+    stopPicking();
+    await saveData();
+    // one at a time, so a tracking number shared by several items is only signed up with the carrier once
+    for (const it of items) for (const p of it.packages || []) if (isTrackable(it, p) && !p.trackInfo) await refreshTracking(it, p, { force: true });
+};
 
 /* --- CATEGORIES --- */
 function toggleCat(ci) {
@@ -1791,7 +1921,7 @@ function edgeScrollStop() {
 function initSorting() {
     sortables.forEach(s => s.destroy());
     sortables = [];
-    if (filtered() || typeof Sortable === "undefined") return;
+    if (filtered() || picking || typeof Sortable === "undefined") return;
 
     sortables.push(new Sortable($("board"), {
         handle: ".cat-handle",
@@ -1845,6 +1975,8 @@ function initSorting() {
 document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     if ($("statusMenu").style.display === "block") closeStatusMenu();
+    else if ($("bulkModal").style.display === "flex") $("bulkModal").style.display = "none";
+    else if (picking && $("itemModal").style.display !== "flex") stopPicking();
     else if ($("lightbox").style.display === "flex") $("lightbox").style.display = "none";
     else if ($("itemModal").style.display === "flex") closeItem();
     else if ($("catModal").style.display === "flex") $("catModal").style.display = "none";
